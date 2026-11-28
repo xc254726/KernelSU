@@ -121,24 +121,6 @@ fun SettingPagerMaterial(
                                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
                             },
                         )
-                    },
-                    {
-                        SegmentedListItem(
-                            onClick = actions.onOpenHide,
-                            headlineContent = { Text(stringResource(id = R.string.hide_title)) },
-                            supportingContent = {
-                                Text(stringResource(id = R.string.hide_summary))
-                            },
-                            leadingContent = {
-                                Icon(
-                                    Icons.Filled.VisibilityOff,
-                                    stringResource(id = R.string.hide_title)
-                                )
-                            },
-                            trailingContent = {
-                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
-                            },
-                        )
                     }
                 )
             )

@@ -141,29 +141,6 @@ fun SettingPagerMiuix(
                             .padding(top = 12.dp)
                             .fillMaxWidth(),
                     ) {
-                        val hideTitle = stringResource(id = R.string.hide_title)
-                        ArrowPreference(
-                            title = hideTitle,
-                            summary = stringResource(id = R.string.hide_summary),
-                            startAction = {
-                                Icon(
-                                    Icons.Rounded.VisibilityOff,
-                                    modifier = Modifier.padding(end = 6.dp),
-                                    contentDescription = hideTitle,
-                                    tint = colorScheme.onBackground
-                                )
-                            },
-                            onClick = actions.onOpenHide,
-                        )
-                    }
-                }
-
-                item {
-                    Card(
-                        modifier = Modifier
-                            .padding(top = 12.dp)
-                            .fillMaxWidth(),
-                    ) {
 //                        SwitchPreference(
 //                            title = stringResource(id = R.string.settings_check_update),
 //                            summary = stringResource(id = R.string.settings_check_update_summary),
