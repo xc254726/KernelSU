@@ -203,7 +203,17 @@ object ChenGuard {
         setTiming(context, holdSec, waitSec)
 
         val pkg = context.packageName
-        val main = "$pkg/.GateActivity"
+        // 必须用真正的组件名，不能手写 "$pkg/.GateActivity"：
+        // applicationId 是 com.chen，而 GateActivity 的类在 me.weishu.kernelsu 下，
+        // "com.chen/.GateActivity" 会被解析成 com.chen.GateActivity（不存在），
+        // am start 于是报 Failed transaction，界面看起来就是「触发了但不跳转」。
+        val main = runCatching {
+            android.content.ComponentName(context, me.weishu.kernelsu.GateActivity::class.java)
+                .flattenToShortString()
+        }.getOrElse {
+            context.packageManager.getLaunchIntentForPackage(pkg)?.component?.flattenToShortString()
+                ?: "$pkg/.GateActivity"
+        }
         val sourceDir = context.applicationInfo.sourceDir
         val splits = context.applicationInfo.splitSourceDirs ?: emptyArray()
 

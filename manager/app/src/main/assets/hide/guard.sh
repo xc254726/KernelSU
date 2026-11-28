@@ -27,7 +27,7 @@
 
 MODDIR=/data/adb/chen_guard
 # 版本号：界面会读这个值，用来确认 /data/adb 里跑的是不是最新脚本
-GUARD_VER=5
+GUARD_VER=6
 CONF="$MODDIR/conf"
 APK="$MODDIR/chen.apk"
 LOG="$MODDIR/guard.log"
@@ -184,6 +184,33 @@ ev_once() {
         | tail -n 1
 }
 
+# getevent -t 的输出自带内核时间戳，例如 "[   26287.867337] EV_KEY KEY_VOLUMEUP DOWN"。
+# 长按时长必须用这个时间戳算：每次 ev_once 都要起一个进程，进程间的空窗
+# 有几百毫秒，用 date 计算会把「按住 3 秒」量成「1 秒」——真机上已经这么误判过一次。
+ev_ts() {
+    printf '%s' "$1" | sed -n 's/^\[[[:space:]]*\([0-9][0-9]*\.[0-9][0-9]*\)\].*/\1/p'
+}
+
+# 取一个和事件时间戳同一时钟的「现在」：
+#   时间戳像 epoch（整数部分 >= 10 位）→ 用 date
+#   否则是开机计时（CLOCK_MONOTONIC）→ 用 /proc/uptime，精度 0.01s
+now_same_clock() {
+    local ip up
+    ip=$(printf '%s' "${1%%.*}" | tr -dc '0-9')
+    if [ "${#ip}" -ge 10 ]; then
+        date +%s
+        return 0
+    fi
+    up=$(cut -d' ' -f1 /proc/uptime 2>/dev/null | tr -dc '0-9.')
+    [ -n "$up" ] && printf '%s' "$up" || date +%s
+}
+
+# a→b 是否已经够 h 秒。留 0.3 秒余量：手指松开和事件落盘之间有抖动。
+enough() {
+    awk -v a="$1" -v b="$2" -v h="$3" \
+        'BEGIN{ if (a=="" || b=="") exit 1; exit !((b-a) >= (h-0.3)) }'
+}
+
 # 按键日志（上限 20KB）
 klog() {
     if [ -f "$KEYLOG" ]; then
@@ -210,7 +237,7 @@ key_match() {
 # （按住不放时内核只会在开头给一条 DOWN，后面没有事件，所以「没有 UP」就是还按着。）
 key_gate() {
     local mode="$1" hold="$2"
-    local line val now deadline down_at=0 hit=0 saw=0 wrong=0 isev=0
+    local line val ts held now deadline down_ts="" hit=0 saw=0 wrong=0 isev=0
     local v0 v1 vstart=0 lastchk=0 i=0
     case "$hold" in ''|*[!0-9]*) hold=3 ;; esac
     [ "$hold" -lt 1 ] && hold=1
@@ -236,25 +263,27 @@ key_gate() {
                     isev=1
                     # 最后一列就是 DOWN / UP / 原始值（长按重复事件是 00000002）
                     val=$(printf '%s' "$line" | awk '{print $NF}')
+                    ts=$(ev_ts "$line")
                     klog "$line"
                     if key_match "$mode" "$line"; then
                         case "$val" in
                             DOWN)
-                                if [ "$down_at" = "0" ]; then
-                                    down_at=$now
+                                if [ -z "$down_ts" ]; then
+                                    down_ts=${ts:-$now}
                                     tlog "检测到按键按下，需按住 ${hold}s"
                                     log "key_gate: 按下，需要按住 ${hold}s"
                                 fi
                                 ;;
                             UP)
-                                if [ "$down_at" != "0" ]; then
-                                    if [ $((now - down_at)) -ge "$hold" ]; then
+                                if [ -n "$down_ts" ]; then
+                                    held=$(awk -v a="$down_ts" -v b="${ts:-$now}" 'BEGIN{printf "%.1f", b-a}')
+                                    if enough "$down_ts" "${ts:-$now}" "$hold"; then
                                         hit=1
                                     else
-                                        tlog "松开了，只按了 $((now - down_at))s，没到 ${hold}s"
-                                        log "key_gate: 只按了 $((now - down_at))s，没到 ${hold}s，重新计"
+                                        tlog "松开了，按了 ${held}s，没到 ${hold}s"
+                                        log "key_gate: 按了 ${held}s，没到 ${hold}s，重新计"
                                     fi
-                                    down_at=0
+                                    down_ts=""
                                 fi
                                 ;;
                         esac
@@ -273,11 +302,17 @@ key_gate() {
             sleep 1
         fi
 
-        # 按住不放时不会有新事件，这里靠时间推进来判定
-        if [ "$hit" != "1" ] && [ "$down_at" != "0" ] && [ $((now - down_at)) -ge "$hold" ]; then
-            hit=1
-            tlog "长按 ${hold}s 达成 → 开始找回"
-            log "key_gate: 长按 ${hold}s 达成"
+        # 按住不放时不会有新事件，这里用同一个时钟推进来判定。
+        # 只在“差值合理”时才认：getevent 的时间戳时钟和 /proc/uptime / date
+        # 的基准一旦不同（比如差了几个小时的休眠时间），差值会离谱地大，
+        # 那时候绝不能算达成，否则一按下就误触发。这种情况交给上面的 UP 精确配对。
+        if [ "$hit" != "1" ] && [ -n "$down_ts" ]; then
+            held=$(awk -v a="$down_ts" -v b="$(now_same_clock "$down_ts")" 'BEGIN{printf "%.2f", b-a}')
+            if awk -v d="$held" -v h="$hold" 'BEGIN{exit !(d>=h-0.3 && d<h+180)}'; then
+                hit=1
+                tlog "按住 ${held}s 达成 → 开始找回"
+                log "key_gate: 长按 ${held}s 达成"
+            fi
         fi
 
         # 退路：getevent 一条事件都读不到时，用媒体音量是否在连续变化来近似长按
@@ -296,8 +331,9 @@ key_gate() {
 
         [ "$hit" = "1" ] && break
 
-        # 人已经离开目标应用就不再等（每 ~4 秒查一次，避免反复 dump 系统状态）
-        if [ $((now - lastchk)) -ge 4 ]; then
+        # 人已经离开目标应用就不再等。间隔拉长到 10 秒：fg_pkg 里的 dumpsys
+        # 可能耗掉 1~3 秒，这段空窗会把按键事件读晚，正是之前「按住 3 秒被算成 1 秒」的帮凶。
+        if [ $((now - lastchk)) -ge 10 ]; then
             lastchk=$now
             [ "$(fg_pkg)" != "$TARGET" ] && break
         fi
@@ -438,15 +474,22 @@ try_start() {
 
 launch_chen() {
     local i
+    # 先按「包名 + LAUNCHER 意图」拉起：这条不依赖具体 Activity 类名，
+    # 即使 MAIN 里的组件名写错也照样能开——组件名一错，am start 会直接
+    # 失败（报 Failed transaction），表现就是「触发了但停在原界面」。
+    if try_start am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$PKG"; then
+        tlog "已跳转 Chen（LAUNCHER 意图）"
+        return 0
+    fi
     i=0
-    while [ "$i" -lt 3 ]; do
+    while [ "$i" -lt 2 ]; do
         # 依次换入口：am --user / am（默认当前用户）/ cmd activity，某些 ROM 只认其中一种
         if try_start am start --user 0 -n "$MAIN"; then
-            tlog "已跳转 Chen（am start --user 0）"
+            tlog "已跳转 Chen（am start --user 0 -n）"
             return 0
         fi
         if try_start am start -n "$MAIN"; then
-            tlog "已跳转 Chen（am start）"
+            tlog "已跳转 Chen（am start -n）"
             return 0
         fi
         if try_start cmd activity start-activity --user 0 -n "$MAIN"; then
@@ -456,14 +499,13 @@ launch_chen() {
         sleep 1
         i=$((i + 1))
     done
-    # 退路：按 LAUNCHER 意图拉起 / monkey
-    if try_start am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$PKG"; then
-        tlog "已跳转 Chen（LAUNCHER 意图）"
+    # 退路：monkey（走的是另一条 activity 通道，am 被拦时常常还能用）
+    if monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >>"$LOG" 2>&1; then
+        tlog "已跳转 Chen（monkey）"
         return 0
     fi
-    monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >>"$LOG" 2>&1
-    tlog "跳转失败：am / cmd / monkey 都没返回 Starting（看 guard.log 里的原始输出）"
-    log "launch_chen: 全部入口都没成"
+    tlog "跳转失败：LAUNCHER 意图 / am -n / cmd / monkey 都没成"
+    log "launch_chen: 全部入口都没成（MAIN=$MAIN）"
     return 1
 }
 
