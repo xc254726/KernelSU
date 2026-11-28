@@ -59,6 +59,7 @@ object ChenGuard {
         val guardVer: String = "",
         val logTail: String = "",
         val triggerLog: String = "",
+        val keyDiag: String = "",
         val lastResult: String = "",
         val output: String = "",
     )
@@ -146,6 +147,12 @@ object ChenGuard {
             // 触发过程的独立日志：进入触发应用 / 按键 / 判定 / 跳转结果
             append("echo @@TLOG\n")
             append("tail -n 8 $DIR/trigger.log 2>/dev/null\n")
+            // 按键通道自检：节点数 / 声明音量键的设备数 / 最近几条原始按键事件。
+            // 「按了没反应」时，这里能直接分辨是读不到按键，还是判定逻辑没过。
+            append("echo @@KEY\n")
+            append("echo \"KEYDEV=\$(ls /dev/input/event* 2>/dev/null | wc -l | tr -dc '0-9')\"\n")
+            append("echo \"KEYCAP=\$(timeout 6 getevent -lp 2>/dev/null | grep -c KEY_VOLUMEUP)\"\n")
+            append("tail -n 6 $DIR/key.log 2>/dev/null\n")
         }
         val raw = run(script)
         val sections = HashMap<String, StringBuilder>()
@@ -176,6 +183,7 @@ object ChenGuard {
             enabled = confValue("ENABLED") != "0",
             logTail = sections["LOG"]?.toString()?.trim().orEmpty(),
             triggerLog = sections["TLOG"]?.toString()?.trim().orEmpty(),
+            keyDiag = sections["KEY"]?.toString()?.trim().orEmpty(),
             lastResult = sections["RES"]?.toString()?.trim().orEmpty(),
             output = raw,
         )

@@ -27,7 +27,7 @@
 
 MODDIR=/data/adb/chen_guard
 # 版本号：界面会读这个值，用来确认 /data/adb 里跑的是不是最新脚本
-GUARD_VER=4
+GUARD_VER=5
 CONF="$MODDIR/conf"
 APK="$MODDIR/chen.apk"
 LOG="$MODDIR/guard.log"
@@ -35,6 +35,9 @@ UNLOG="$MODDIR/uninstall.log"
 # 触发过程单独一份日志：按键/前台应用/拉起结果都写这里，界面直接读它，
 # 不用让人去翻几百行的 guard.log
 TLOG="$MODDIR/trigger.log"
+# 按键通道日志：每条音量键原始事件 + 判定过程都写这里。
+# 界面会显示最近几行 —— 「按了没反应」时这一行就是证据。
+KEYLOG="$MODDIR/key.log"
 BAK="$MODDIR/data"
 RUNDIR="$MODDIR/run"
 PIDFILE="$RUNDIR/pid"
@@ -161,116 +164,145 @@ fg_pkg() {
 
 # ---------------------------------------------------------------- 音量键
 
-# 当前媒体音量（getevent 被缓冲时的兜底判据）
+# 当前媒体音量（getevent 完全读不到事件时的兜底判据）
 music_vol() {
     settings get system volume_music_speaker 2>/dev/null | tr -dc '0-9'
 }
 
-# 等一次音量键。
-#   $1 = volup | voldown | any        $2 = 超时秒数
-# 返回 0 = 按到了
+# 读一条输入事件，最多等 $1 秒，没事件就返回空。
 #
-# 双通道：
-#   1) getevent 实时读按键（能区分上下）
-#   2) getevent 若被 libc 缓冲住看不到输出，就用媒体音量是否变化来判（变化了也算）
-# 长按判定：目标音量键必须按住 hold 秒才算触发。
-# getevent 里该键最后一条事件还是 DOWN（说明没松手），且从首次 DOWN 起已过 hold 秒。
+# 为什么必须用 `getevent -c 1`（收到 1 条就正常退出），而不是
+# `getevent -lt > 文件` 再 grep 文件 —— 这就是上一版「按了却说没按」的根因：
+# getevent 的 stdout 在非终端（文件 / 管道）下是全缓冲，一次按键总共才几行
+# 几十个字节，离 1KB 的缓冲区差得远，于是全被攒在进程里；等 timeout 把进程
+# 杀掉，缓冲区直接丢弃，文件里永远是空的。看起来就是「按键一个都读不到」。
+# -c 1 让它在打印完那一条后正常退出，退出必然 flush，一行都跑不掉。
+ev_once() {
+    timeout "$1" getevent -c 1 -lt 2>/dev/null | tr -d '\r'
+}
+
+# 按键日志（上限 20KB）
+klog() {
+    if [ -f "$KEYLOG" ]; then
+        sz=$(wc -c < "$KEYLOG" 2>/dev/null | tr -dc '0-9')
+        [ -n "$sz" ] && [ "$sz" -gt 20480 ] && tail -c 10240 "$KEYLOG" > "$KEYLOG.tmp" 2>/dev/null && mv -f "$KEYLOG.tmp" "$KEYLOG" 2>/dev/null
+    fi
+    echo "[$(date '+%H:%M:%S')] $*" >> "$KEYLOG" 2>/dev/null
+}
+
+# 这条事件算不算目标键
+key_match() {
+    case "$1" in
+        volup)   case "$2" in *KEY_VOLUMEUP*)   return 0 ;; esac ;;
+        voldown) case "$2" in *KEY_VOLUMEDOWN*) return 0 ;; esac ;;
+        *)       case "$2" in *KEY_VOLUMEUP*|*KEY_VOLUMEDOWN*) return 0 ;; esac ;;
+    esac
+    return 1
+}
+
+# 等一次长按。  $1 = volup|voldown|any   $2 = 需要按住的秒数
+# 返回 0 = 长按达成
+#
+# 判定：先看到目标键 DOWN，之后一直没看到 UP，且距 DOWN 已过 hold 秒 → 达成。
+# （按住不放时内核只会在开头给一条 DOWN，后面没有事件，所以「没有 UP」就是还按着。）
 key_gate() {
     local mode="$1" hold="$2"
-    local tmp devs d pids p pat hit i total v0 v1 vchg last down_at saw_key
+    local line val now deadline down_at=0 hit=0 saw=0 wrong=0 isev=0
+    local v0 v1 vstart=0 lastchk=0 i=0
     case "$hold" in ''|*[!0-9]*) hold=3 ;; esac
     [ "$hold" -lt 1 ] && hold=1
 
-    case "$mode" in
-        volup)   pat='KEY_VOLUMEUP[[:space:]]+(DOWN|UP)' ;;
-        voldown) pat='KEY_VOLUMEDOWN[[:space:]]+(DOWN|UP)' ;;
-        *)       pat='KEY_VOLUME(UP|DOWN)[[:space:]]+(DOWN|UP)' ;;
-    esac
-
-    tmp="$RUNDIR/keys.txt"
-    : > "$tmp" 2>/dev/null
-    devs=""
-    for d in /dev/input/event*; do
-        [ -e "$d" ] || continue
-        if timeout 3 getevent -lp "$d" 2>/dev/null | grep -q 'KEY_VOLUMEUP'; then
-            devs="$devs $d"
-        fi
-    done
-    if [ -z "$devs" ]; then
-        tlog "找不到带音量键的输入设备（getevent -lp 里没有 KEY_VOLUMEUP）"
-        log "key_gate: 没找到带音量键的输入设备"
-        sleep 3
-        return 1
-    fi
-
     v0=$(music_vol)
-    pids=""
-    for d in $devs; do
-        timeout -s KILL "$((hold + 14))" getevent -lt "$d" >> "$tmp" 2>/dev/null &
-        pids="$pids $!"
-    done
+    now=$(date +%s)
+    deadline=$((now + hold + 40))
+    lastchk=$now
 
-    hit=0
-    saw_key=0
-    vchg=0
-    down_at=-1
-    total=$(( (hold + 12) * 2 ))
-    i=0
-    while [ "$i" -lt "$total" ]; do
-        last=$(grep -E "$pat" "$tmp" 2>/dev/null | tr -d '\r' | sed 's/[[:space:]]*$//' | tail -n 1)
-        if [ -n "$last" ]; then
-            saw_key=1
-            case "$last" in
-                *DOWN)
-                    if [ "$down_at" -lt 0 ]; then
-                        down_at=$i
-                        tlog "检测到按键按下，需按住 ${hold}s"
-                        log "key_gate: 按下，需要按住 ${hold}s"
+    while :; do
+        now=$(date +%s)
+        [ "$now" -ge "$deadline" ] && break
+
+        line=$(ev_once 1)
+        now=$(date +%s)
+        i=$((i + 1))
+        isev=0
+
+        if [ -n "$line" ]; then
+            case "$line" in
+                *KEY_VOLUMEUP*|*KEY_VOLUMEDOWN*)
+                    saw=1
+                    isev=1
+                    # 最后一列就是 DOWN / UP / 原始值（长按重复事件是 00000002）
+                    val=$(printf '%s' "$line" | awk '{print $NF}')
+                    klog "$line"
+                    if key_match "$mode" "$line"; then
+                        case "$val" in
+                            DOWN)
+                                if [ "$down_at" = "0" ]; then
+                                    down_at=$now
+                                    tlog "检测到按键按下，需按住 ${hold}s"
+                                    log "key_gate: 按下，需要按住 ${hold}s"
+                                fi
+                                ;;
+                            UP)
+                                if [ "$down_at" != "0" ]; then
+                                    if [ $((now - down_at)) -ge "$hold" ]; then
+                                        hit=1
+                                    else
+                                        tlog "松开了，只按了 $((now - down_at))s，没到 ${hold}s"
+                                        log "key_gate: 只按了 $((now - down_at))s，没到 ${hold}s，重新计"
+                                    fi
+                                    down_at=0
+                                fi
+                                ;;
+                        esac
+                    elif [ "$wrong" = "0" ]; then
+                        # 按错键是最容易发生又最难自查的情况，必须写进日志
+                        wrong=1
+                        tlog "按到的是另一个音量键（配置要求 $mode），这次不算"
                     fi
-                    if [ $((i - down_at)) -ge $((hold * 2)) ]; then
-                        hit=1
-                        tlog "长按 ${hold}s 达成 → 开始找回"
-                        log "key_gate: 长按 ${hold}s 达成"
-                        break
-                    fi
-                    ;;
-                *UP)
-                    if [ "$down_at" -ge 0 ]; then
-                        tlog "松开了，只按了 $(( (i - down_at) / 2 ))s，没到 ${hold}s"
-                        log "key_gate: 只按了 $(( (i - down_at) / 2 ))s，没到 ${hold}s，重新计"
-                    fi
-                    down_at=-1
                     ;;
             esac
         fi
 
-        # 退路：这台机器 getevent 读不到按键时，用「媒体音量连续变化」近似长按。
-        # 一旦 getevent 有过任何按键记录就不再走这条，免得点一下就误判。
-        if [ "$hit" != "1" ] && [ "$saw_key" = "0" ] && [ -n "$v0" ] && [ $((i % 2)) -eq 0 ]; then
+        # 手指在屏幕上滑动时触摸事件会一条接一条地来，不压一下频率
+        # 就会变成「每个事件起一个 getevent 进程」，白烧电
+        if [ -n "$line" ] && [ "$isev" != "1" ]; then
+            sleep 1
+        fi
+
+        # 按住不放时不会有新事件，这里靠时间推进来判定
+        if [ "$hit" != "1" ] && [ "$down_at" != "0" ] && [ $((now - down_at)) -ge "$hold" ]; then
+            hit=1
+            tlog "长按 ${hold}s 达成 → 开始找回"
+            log "key_gate: 长按 ${hold}s 达成"
+        fi
+
+        # 退路：getevent 一条事件都读不到时，用媒体音量是否在连续变化来近似长按
+        if [ "$hit" != "1" ] && [ "$saw" = "0" ] && [ $((i % 2)) -eq 0 ]; then
             v1=$(music_vol)
-            if [ -n "$v1" ] && [ "$v1" != "$v0" ]; then
-                vchg=$((vchg + 1))
+            if [ -n "$v1" ] && [ -n "$v0" ] && [ "$v1" != "$v0" ]; then
+                [ "$vstart" = "0" ] && vstart=$now && klog "音量 $v0 -> $v1（getevent 无事件，改判音量变化）"
                 v0=$v1
-                if [ "$vchg" -ge $((hold * 2)) ]; then
-                    log "key_gate: 音量连续变化 ${vchg} 次（getevent 无输出），按长按处理"
+                if [ "$vstart" != "0" ] && [ $((now - vstart)) -ge "$hold" ]; then
                     hit=1
-                    break
+                    tlog "音量持续变化 ${hold}s（getevent 读不到事件），按长按处理"
+                    log "key_gate: 音量持续变化，按长按处理"
                 fi
             fi
         fi
 
         [ "$hit" = "1" ] && break
-        # 人已经离开目标应用就不再等（每 ~3 秒查一次，避免反复 dump 系统状态）
-        if [ $((i % 6)) -eq 0 ] && [ "$i" -gt 0 ]; then
+
+        # 人已经离开目标应用就不再等（每 ~4 秒查一次，避免反复 dump 系统状态）
+        if [ $((now - lastchk)) -ge 4 ]; then
+            lastchk=$now
             [ "$(fg_pkg)" != "$TARGET" ] && break
         fi
-        sleep 0.5
-        i=$((i + 1))
     done
 
-    # 收掉还挂着的 getevent，别让它在后台继续读输入设备
-    pkill -f 'getevent -lt' 2>/dev/null
-    for p in $pids; do kill -9 "$p" 2>/dev/null; done
+    if [ "$hit" != "1" ] && [ "$saw" = "0" ]; then
+        tlog "这一轮一条按键事件都没读到（getevent -c 1 无输出）"
+    fi
     [ "$hit" = "1" ]
 }
 
@@ -530,6 +562,9 @@ run_loop() {
     echo "$$" > "$PIDFILE" 2>/dev/null
     log "guard up (pid=$$)"
     tlog "守护启动（pid=$$）"
+    # 启动自检：两条关键通道（输入设备 / 前台识别）当场写进日志，
+    # 后面出问题就不用再猜是脚本没跑、还是读不到按键
+    tlog "自检：输入节点 $(ls /dev/input/event* 2>/dev/null | wc -l | tr -dc '0-9') 个，声明音量键的 $(timeout 6 getevent -lp 2>/dev/null | grep -c 'KEY_VOLUMEUP') 个"
 
     in_target=0
     entered=0
@@ -629,13 +664,20 @@ cmd_start() {
     else
         nohup sh "$0" run </dev/null >/dev/null 2>&1 &
     fi
-    sleep 1
-    if pid_alive; then
-        echo "started (pid=$(cat "$PIDFILE" 2>/dev/null))"
-    else
-        echo "start failed"
-        return 1
-    fi
+    # 多等两轮：有的 ROM 上进程起来得慢，一次 sleep 1 会误判成启动失败
+    local i=0
+    while [ "$i" -lt 4 ]; do
+        sleep 1
+        if pid_alive; then
+            echo "started (pid=$(cat "$PIDFILE" 2>/dev/null))"
+            return 0
+        fi
+        i=$((i + 1))
+    done
+    echo "start failed"
+    # 起不来时把最后几行日志带回去，界面直接显示原因
+    tail -n 5 "$LOG" 2>/dev/null
+    return 1
 }
 
 cmd_stop() {
@@ -653,6 +695,7 @@ cmd_stop() {
 
 cmd_status() {
     cfg
+    echo "VER=$GUARD_VER"
     echo "PID=$(cat "$PIDFILE" 2>/dev/null | tr -dc '0-9')"
     pid_alive && echo "RUNNING=1" || echo "RUNNING=0"
     echo "TARGET=$TARGET"
@@ -661,10 +704,15 @@ cmd_status() {
     echo "INSTALLED=$(pm path "$PKG" >/dev/null 2>&1 && echo 1 || echo 0)"
     echo "APK=$([ -f "$APK" ] && echo 1 || echo 0)"
     echo "BACKUP=$([ -d "$BAK" ] && echo 1 || echo 0)"
+    # 按键通道自检：有多少个输入节点、其中几个声明了音量键
+    echo "KEYDEV=$(ls /dev/input/event* 2>/dev/null | wc -l | tr -dc '0-9')"
+    echo "KEYCAP=$(timeout 6 getevent -lp 2>/dev/null | grep -c 'KEY_VOLUMEUP')"
     echo "--- log ---"
     tail -n 8 "$LOG" 2>/dev/null
     echo "--- trigger ---"
     tail -n 8 "$TLOG" 2>/dev/null
+    echo "--- key ---"
+    tail -n 6 "$KEYLOG" 2>/dev/null
 }
 
 case "$1" in

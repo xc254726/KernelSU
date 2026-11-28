@@ -354,8 +354,14 @@ class HideCodeActivity : Activity() {
         runBusy(getString(R.string.hide_arm_running)) {
             val out = ChenGuard.arm(this, targetPkg, trigger, holdValue(), waitValue())
             runOnUiThread {
-                val ok = out.contains("started") || out.contains("GUARD_OK")
-                toast(getString(if (ok) R.string.hide_arm_ok else R.string.hide_failed))
+                // 以前只判 GUARD_OK（文件存在）就算成功，守护其实没起来也报成功，
+                // 后面「按了没反应」就查不出源头了。这里只认真正的启动结果。
+                val ok = out.contains("started") || out.contains("already running")
+                if (ok) {
+                    toast(getString(R.string.hide_arm_ok))
+                } else {
+                    toast(getString(R.string.hide_arm_fail, out.takeLast(160)))
+                }
                 refreshStatus()
             }
         }
@@ -541,6 +547,12 @@ class HideCodeActivity : Activity() {
                     append("\n\n【触发记录】\n")
                     append(status.triggerLog.take(600))
                 }
+                // 按键通道自检 + 最近几条原始按键事件：
+                // 「按了没反应」时，这里直接分辨是读不到按键，还是判定没过
+                if (status.keyDiag.isNotBlank()) {
+                    append("\n\n【按键通道】\n")
+                    append(status.keyDiag.take(400))
+                }
             }
             runOnUiThread {
                 if (!isFinishing && ::statusView.isInitialized) statusView.text = text
@@ -559,7 +571,12 @@ class HideCodeActivity : Activity() {
             }
             runOnUiThread {
                 busy = false
-                if (!isFinishing) setButtonsEnabled(true)
+                if (!isFinishing) {
+                    setButtonsEnabled(true)
+                    // 必须刷一次状态：否则状态区会一直停在「正在…」的提示上，
+                    // 看起来像卡死了（上一版就是这个表现）
+                    refreshStatus()
+                }
             }
         }.start()
     }

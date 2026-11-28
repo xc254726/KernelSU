@@ -502,6 +502,7 @@
     <string name="hide_arm">Prepare / update daemon</string>
     <string name="hide_arm_running">Writing daemon scripts and the APK to /data/adb…</string>
     <string name="hide_arm_ok">Daemon ready</string>
+    <string name="hide_arm_fail">Daemon failed to start: %1$s</string>
     <string name="hide_test">Test trigger (Chen stays installed)</string>
     <string name="hide_test_running">Pushing the latest config to the daemon…</string>
     <string name="hide_test_title">Try it now</string>
