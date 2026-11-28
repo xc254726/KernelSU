@@ -178,7 +178,10 @@ music_vol() {
 # 杀掉，缓冲区直接丢弃，文件里永远是空的。看起来就是「按键一个都读不到」。
 # -c 1 让它在打印完那一条后正常退出，退出必然 flush，一行都跑不掉。
 ev_once() {
-    timeout "$1" getevent -c 1 -lt 2>/dev/null | tr -d '\r'
+    timeout "$1" getevent -c 1 -lt 2>/dev/null \
+        | tr -d '\r' \
+        | grep -aE 'EV_(KEY|ABS|SYN|REL|SW|MSC)' \
+        | tail -n 1
 }
 
 # 按键日志（上限 20KB）
