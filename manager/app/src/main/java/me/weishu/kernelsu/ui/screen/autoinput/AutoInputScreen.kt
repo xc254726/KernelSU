@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.PlayArrow
@@ -100,6 +101,7 @@ import me.weishu.kernelsu.ui.component.settings.SettingsSwitchWidget
 import me.weishu.kernelsu.ui.navigation3.LocalNavigator
 import me.weishu.kernelsu.ui.theme.blurEffect
 import me.weishu.kernelsu.ui.theme.blurSource
+import me.weishu.kernelsu.webctrl.WebCtrlService
 import me.weishu.kernelsu.ui.util.AppInfo
 import me.weishu.kernelsu.ui.util.adaptiveScaffoldWindowInsets
 import me.weishu.kernelsu.ui.util.showReplacingSnackbar
@@ -452,6 +454,9 @@ fun AutoInputScreen() {
     // keeper 补拉的节流时间戳（毫秒）
     var lastKeeperFix by remember { mutableStateOf(0L) }
 
+    // 局域网网页控制台是否开着（服务本身在 WebCtrlService 里）
+    var webOn by remember { mutableStateOf(WebCtrlService.running) }
+
     val msgSaved = stringResource(R.string.autoinput_saved)
     val msgStarted = stringResource(R.string.autoinput_started)
     val msgStopped = stringResource(R.string.autoinput_stopped)
@@ -462,6 +467,7 @@ fun AutoInputScreen() {
     val msgScriptNoPath = stringResource(R.string.autoinput_script_no_path)
     val msgScriptNotFound = stringResource(R.string.autoinput_script_not_found)
     val msgNoRoot = stringResource(R.string.autoinput_need_root_toast)
+    val msgWebCopied = stringResource(R.string.webctrl_copied)
 
     suspend fun refresh(readConfig: Boolean = true): AutoInputStatus {
         // 状态探测走独立 shell：这条路径每几秒一次，绝不能和写配置 / 重启守护
@@ -681,6 +687,39 @@ fun AutoInputScreen() {
                     running = status.installed && status.enabled && !status.breaker && status.daemonRunning,
                     enabled = loaded && !busy && status.hasRoot,
                     onCheckedChange = toggle,
+                )
+            }
+
+            // 电脑网页控制：同一个 WiFi 下，电脑浏览器点一下按钮，手机就跑一遍当前配置的脚本
+            item {
+                SettingsJumpPageWidget(
+                    icon = Icons.Filled.Computer,
+                    title = stringResource(R.string.webctrl_title),
+                    description = if (webOn) {
+                        stringResource(R.string.webctrl_on_summary)
+                    } else {
+                        stringResource(R.string.webctrl_off_summary)
+                    },
+                    enabled = loaded,
+                    onClick = {
+                        if (!WebCtrlService.running) WebCtrlService.start(context)
+                        webOn = true
+                        scope.launch {
+                            // 等端口真正绑上，再取地址弹给用户
+                            delay(400)
+                            showWebCtrlDialog(
+                                context = context,
+                                url = WebCtrlService.url(context),
+                                onStop = {
+                                    WebCtrlService.stop(context)
+                                    webOn = false
+                                },
+                                onCopied = {
+                                    scope.launch { snackBarHost.showReplacingSnackbar(msgWebCopied) }
+                                },
+                            )
+                        }
+                    },
                 )
             }
 
@@ -1652,4 +1691,29 @@ private fun TextDialog(
             }
         },
     )
+}
+
+/**
+ * 网页控制台的地址弹框。
+ *
+ * 这里用系统 AlertDialog 而不是 Compose 的：它自带长按选择文本，
+ * 用户想手动挑地址里的字符也方便，代码量还少。
+ */
+private fun showWebCtrlDialog(
+    context: Context,
+    url: String,
+    onStop: () -> Unit,
+    onCopied: () -> Unit,
+) {
+    android.app.AlertDialog.Builder(context)
+        .setTitle(context.getString(R.string.webctrl_addr_title))
+        .setMessage(url)
+        .setPositiveButton(context.getString(R.string.webctrl_copy)) { _, _ ->
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("chen_webctrl_url", url))
+            onCopied()
+        }
+        .setNeutralButton(context.getString(R.string.webctrl_stop)) { _, _ -> onStop() }
+        .setNegativeButton(android.R.string.cancel, null)
+        .show()
 }

@@ -404,6 +404,17 @@
 
     <!-- Auto Input -->
     <string name="autoinput_title">Monitor</string>
+
+    <!-- 局域网网页控制台：电脑浏览器点一下，手机跑脚本 -->
+    <string name="webctrl_title">Web control</string>
+    <string name="webctrl_noti_title">Web control is on</string>
+    <string name="webctrl_noti_text">Port is open on your LAN — tap to view the address</string>
+    <string name="webctrl_off_summary">Off · tap to let your computer run the script</string>
+    <string name="webctrl_on_summary">On · same Wi-Fi, open the address on your computer</string>
+    <string name="webctrl_addr_title">Open this address in your computer browser</string>
+    <string name="webctrl_copy">Copy</string>
+    <string name="webctrl_copied">Address copied</string>
+    <string name="webctrl_stop">Stop</string>
     <string name="autoinput_entry_summary">Fill in content when a watched app opens</string>
     <string name="autoinput_saved">Saved</string>
     <string name="autoinput_started">Monitor enabled</string>
