@@ -383,6 +383,15 @@ class WebCtrlService : Service() {
             val id = job.optString("id")
             if (id.isBlank()) continue
 
+            // 手机离线时电脑点的按钮会一直躺在队列里，联网后不该突然执行一个几分钟前的指令
+            val at = job.optLong("at")
+            if (at > 0 && System.currentTimeMillis() - at > 300_000L) {
+                val stale = JSONObject().put("id", id).put("ok", false)
+                    .put("out", "任务已过期（手机离线超过 5 分钟），未执行").toString()
+                runCatching { httpPost("$base/wc/result?k=${enc(key)}", stale, 20_000) }
+                continue
+            }
+
             val r = runConfiguredScript()
             val payload = runCatching {
                 JSONObject()
