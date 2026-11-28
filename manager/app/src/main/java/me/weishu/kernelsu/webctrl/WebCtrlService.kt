@@ -409,11 +409,11 @@ class WebCtrlService : Service() {
 
     private fun enc(s: String): String = java.net.URLEncoder.encode(s, "UTF-8")
 
-    private fun httpGet(urlStr: String, readTimeout: Int): String? {
+    private fun httpGet(urlStr: String, timeoutMs: Int): String? {
         val c = (java.net.URL(urlStr).openConnection() as java.net.HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 10_000
-            readTimeout = readTimeout
+            readTimeout = timeoutMs
             setRequestProperty("accept", "application/json")
             useCaches = false
         }
@@ -425,11 +425,11 @@ class WebCtrlService : Service() {
         }
     }
 
-    private fun httpPost(urlStr: String, body: String, readTimeout: Int): String? {
+    private fun httpPost(urlStr: String, body: String, timeoutMs: Int): String? {
         val c = (java.net.URL(urlStr).openConnection() as java.net.HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 10_000
-            readTimeout = readTimeout
+            readTimeout = timeoutMs
             doOutput = true
             setRequestProperty("content-type", "application/json; charset=utf-8")
         }
