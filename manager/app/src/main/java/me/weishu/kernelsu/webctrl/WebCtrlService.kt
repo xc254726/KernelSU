@@ -12,6 +12,7 @@ import android.os.IBinder
 import me.weishu.kernelsu.GateActivity
 import me.weishu.kernelsu.R
 import me.weishu.kernelsu.ui.util.createRootShell
+import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.OutputStream
 import java.net.Inet4Address
@@ -47,9 +48,16 @@ class WebCtrlService : Service() {
         private const val NOTI_ID = 0x3A21
         private const val PREFS = "webctrl"
         private const val KEY_TOKEN = "token"
+        private const val KEY_RELAY_BASE = "relay_base"
+        private const val KEY_RELAY_KEY = "relay_key"
 
         @Volatile
         var running: Boolean = false
+            private set
+
+        /** 中转通道是否在正常工作（最近一次向 Worker 取任务是否成功）。 */
+        @Volatile
+        var relayOnline: Boolean = false
             private set
 
         /** 实际监听的端口：8099 被占时会顺延，最多试到 8108。 */
@@ -101,6 +109,36 @@ class WebCtrlService : Service() {
         }
 
         fun url(ctx: Context): String = "http://${localIpv4()}:$activePort/?k=${token(ctx)}"
+
+        // ------------------------------------------------ 外网中转（Worker）
+
+        fun relayBase(ctx: Context): String =
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_RELAY_BASE, "").orEmpty()
+
+        fun relayKey(ctx: Context): String =
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_RELAY_KEY, "").orEmpty()
+
+        fun relayConfigured(ctx: Context): Boolean =
+            relayBase(ctx).isNotBlank() && relayKey(ctx).isNotBlank()
+
+        fun setRelay(ctx: Context, base: String, key: String) {
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString(KEY_RELAY_BASE, base.trim().trimEnd('/'))
+                .putString(KEY_RELAY_KEY, key.trim())
+                .apply()
+        }
+
+        fun clearRelay(ctx: Context) {
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .remove(KEY_RELAY_BASE).remove(KEY_RELAY_KEY).apply()
+            relayOnline = false
+        }
+
+        /** 电脑该打开的地址（在 Worker 域名上）。 */
+        fun relayUrl(ctx: Context): String {
+            val b = relayBase(ctx).trimEnd('/')
+            return if (b.isBlank()) "" else "$b/wc?k=${relayKey(ctx)}"
+        }
     }
 
     private val stopped = AtomicBoolean(false)
@@ -112,6 +150,21 @@ class WebCtrlService : Service() {
     @Volatile
     private var lastRunAt: String = ""
 
+    /** 上次跑脚本的结果，局域网页面和外网中转共用一份。 */
+    private class RunResult(
+        val ok: Boolean,
+        val msg: String,
+        val path: String,
+        val at: String,
+        val output: String,
+    ) {
+        fun toJson(): String {
+            fun esc(s: String) = s.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", "\\n").replace("\r", "")
+            return """{"ok":$ok,"msg":"${esc(msg)}","path":"${esc(path)}","at":"${esc(at)}","output":"${esc(output)}"}"""
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -121,6 +174,8 @@ class WebCtrlService : Service() {
         running = true
         lastRunAt = ""
         thread(name = "chen-webctrl", isDaemon = true) { serve() }
+        // 配了中转就顺带把外网通道也跑起来；没配就只是空转两秒看一眼配置
+        thread(name = "chen-webctrl-relay", isDaemon = true) { relayLoop() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_NOT_STICKY
@@ -128,6 +183,7 @@ class WebCtrlService : Service() {
     override fun onDestroy() {
         stopped.set(true)
         running = false
+        relayOnline = false
         activePort = PORT
         runCatching { server?.close() }
         server = null
@@ -180,7 +236,7 @@ class WebCtrlService : Service() {
                     respond(out, 200, "application/json; charset=utf-8", statusJson())
 
                 method == "POST" && path == "/run" ->
-                    respond(out, 200, "application/json; charset=utf-8", runConfiguredScript())
+                    respond(out, 200, "application/json; charset=utf-8", runConfiguredScript().toJson())
 
                 else -> respond(out, 404, "text/plain; charset=utf-8", "not found")
             }
@@ -226,12 +282,6 @@ class WebCtrlService : Service() {
 
     // ---------------------------------------------------------------- 干活
 
-    private fun json(ok: Boolean, msg: String, path: String, at: String, output: String): String {
-        fun esc(s: String) = s.replace("\\", "\\\\").replace("\"", "\\\"")
-            .replace("\n", "\\n").replace("\r", "")
-        return """{"ok":$ok,"msg":"${esc(msg)}","path":"${esc(path)}","at":"${esc(at)}","output":"${esc(output)}"}"""
-    }
-
     private fun now(): String = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
 
     /**
@@ -240,7 +290,7 @@ class WebCtrlService : Service() {
      * 路径和执行合并在一条 root shell 里：App 进程自己读不了 /data/adb（700 root），
      * 分两次调用既慢又可能读到不一致的内容。
      */
-    private fun runConfiguredScript(): String {
+    private fun runConfiguredScript(): RunResult {
         val out = ArrayList<String>()
         val err = ArrayList<String>()
         val sh = """
@@ -278,17 +328,110 @@ class WebCtrlService : Service() {
         }
         lastRun = if (body.isEmpty()) msg else body
 
-        return json(ok = ok && path.isNotBlank() && finished, msg = msg, path = path, at = startedAt, output = body)
+        return RunResult(
+            ok = ok && path.isNotBlank() && finished,
+            msg = msg, path = path, at = startedAt, output = body,
+        )
     }
 
     private fun statusJson(): String =
-        json(
+        RunResult(
             ok = true,
             msg = if (running) "running" else "stopped",
             path = "",
             at = lastRunAt,
             output = lastRun,
-        )
+        ).toJson()
+
+    // ---------------------------------------------------------------- 外网中转
+
+    /**
+     * 不在同一个网络时的通道：手机主动向 Worker 长轮询「有没有活」。
+     *
+     * 手机上不开放任何端口，全部是出站 HTTPS，所以 4G/5G、公司网络、别人家 WiFi 都能用，
+     * 也不需要公网 IP 或端口映射。代价是多一跳中转，点击到执行大约 0.3~1 秒。
+     */
+    private fun relayLoop() {
+        var cfgBase = ""
+        var cfgKey = ""
+        while (!stopped.get()) {
+            // 配置可能在运行期间被改，每轮重新读一次
+            val base = relayBase(this).trimEnd('/')
+            val key = relayKey(this)
+            if (base.isBlank() || key.isBlank()) {
+                if (cfgBase.isNotEmpty()) relayOnline = false
+                cfgBase = ""; cfgKey = ""
+                nap(3000)
+                continue
+            }
+            cfgBase = base; cfgKey = key
+
+            val resp = runCatching {
+                httpGet("$base/wc/take?k=${enc(key)}&wait=20&d=${enc(Build.MODEL)}", 45_000)
+            }.getOrNull()
+
+            if (resp.isNullOrBlank()) {
+                // 网络断了 / Worker 报错 / 手机刚切网，退一步重来，不要空转烧电
+                relayOnline = false
+                nap(4000)
+                continue
+            }
+            relayOnline = true
+
+            val job = runCatching { JSONObject(resp).optJSONObject("job") }.getOrNull()
+            if (job == null) continue
+            val id = job.optString("id")
+            if (id.isBlank()) continue
+
+            val r = runConfiguredScript()
+            val payload = runCatching {
+                JSONObject()
+                    .put("id", id)
+                    .put("ok", r.ok)
+                    .put("out", r.output.take(18_000))
+                    .toString()
+            }.getOrNull() ?: continue
+
+            runCatching { httpPost("$base/wc/result?k=${enc(key)}", payload, 20_000) }
+        }
+    }
+
+    private fun nap(ms: Long) = runCatching { Thread.sleep(ms) }.let { }
+
+    private fun enc(s: String): String = java.net.URLEncoder.encode(s, "UTF-8")
+
+    private fun httpGet(urlStr: String, readTimeout: Int): String? {
+        val c = (java.net.URL(urlStr).openConnection() as java.net.HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 10_000
+            readTimeout = readTimeout
+            setRequestProperty("accept", "application/json")
+            useCaches = false
+        }
+        return try {
+            if (c.responseCode != 200) null
+            else c.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            runCatching { c.disconnect() }
+        }
+    }
+
+    private fun httpPost(urlStr: String, body: String, readTimeout: Int): String? {
+        val c = (java.net.URL(urlStr).openConnection() as java.net.HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 10_000
+            readTimeout = readTimeout
+            doOutput = true
+            setRequestProperty("content-type", "application/json; charset=utf-8")
+        }
+        return try {
+            c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            if (c.responseCode != 200) null
+            else c.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            runCatching { c.disconnect() }
+        }
+    }
 
     // ---------------------------------------------------------------- 页面 / 通知
 

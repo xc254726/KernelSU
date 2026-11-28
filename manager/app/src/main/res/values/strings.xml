@@ -408,13 +408,26 @@
     <!-- 局域网网页控制台：电脑浏览器点一下，手机跑脚本 -->
     <string name="webctrl_title">Web control</string>
     <string name="webctrl_noti_title">Web control is on</string>
-    <string name="webctrl_noti_text">Port is open on your LAN — tap to view the address</string>
+    <string name="webctrl_noti_text">On — reachable over LAN or relay</string>
     <string name="webctrl_off_summary">Off · tap to let your computer run the script</string>
     <string name="webctrl_on_summary">On · same Wi-Fi, open the address on your computer</string>
     <string name="webctrl_addr_title">Open this address in your computer browser</string>
     <string name="webctrl_copy">Copy</string>
     <string name="webctrl_copied">Address copied</string>
     <string name="webctrl_stop">Stop</string>
+    <string name="webctrl_relay_title">Relay (any network)</string>
+        <string name="webctrl_relay_ok">Relay connected, phone is online</string>
+    <string name="webctrl_relay_wait">Saved, connecting to the relay…</string>
+<string name="webctrl_relay_off">Use when your PC is on another network</string>
+    <string name="webctrl_relay_on">Configured · tap to view or edit</string>
+    <string name="webctrl_relay_dialog">Relay settings</string>
+    <string name="webctrl_relay_base_hint">Worker URL (https://xxx.workers.dev)</string>
+    <string name="webctrl_relay_key_hint">Key (k= in the Worker)</string>
+    <string name="webctrl_relay_save">Save and start</string>
+    <string name="webctrl_relay_clear">Remove</string>
+    <string name="webctrl_relay_need">Both URL and key are required</string>
+    <string name="webctrl_relay_saved">Saved, phone is connecting to the relay</string>
+    <string name="webctrl_relay_no_url">Relay not configured</string>
     <string name="autoinput_entry_summary">Fill in content when a watched app opens</string>
     <string name="autoinput_saved">Saved</string>
     <string name="autoinput_started">Monitor enabled</string>

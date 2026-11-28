@@ -400,12 +400,25 @@
     <!-- 局域网网页控制台：电脑浏览器点一下，手机跑脚本 -->
     <string name="webctrl_title">网页控制</string>
     <string name="webctrl_noti_title">网页控制已开启</string>
-    <string name="webctrl_noti_text">局域网端口已开放，点开查看地址</string>
+    <string name="webctrl_noti_text">已开启，局域网或外网中转都能控制</string>
     <string name="webctrl_off_summary">未开启 · 点一下让电脑能运行脚本</string>
     <string name="webctrl_on_summary">已开启 · 同一个 WiFi，在电脑浏览器打开地址</string>
     <string name="webctrl_addr_title">在电脑浏览器打开这个地址</string>
     <string name="webctrl_copy">复制</string>
     <string name="webctrl_copied">地址已复制</string>
+    <string name="webctrl_relay_title">外网中转</string>
+        <string name="webctrl_relay_ok">中转已连上，手机在线</string>
+    <string name="webctrl_relay_wait">配置已保存，正在连中转（几秒后生效）</string>
+<string name="webctrl_relay_off">电脑不在同一网络时用 · 走你的 Worker</string>
+    <string name="webctrl_relay_on">已配置 · 点开查看地址或修改</string>
+    <string name="webctrl_relay_dialog">外网中转设置</string>
+    <string name="webctrl_relay_base_hint">Worker 地址（https://xxx.workers.dev）</string>
+    <string name="webctrl_relay_key_hint">口令（Worker 里的 k=）</string>
+    <string name="webctrl_relay_save">保存并开启</string>
+    <string name="webctrl_relay_clear">删除配置</string>
+    <string name="webctrl_relay_need">地址和口令都要填</string>
+    <string name="webctrl_relay_saved">已保存，手机开始连中转</string>
+    <string name="webctrl_relay_no_url">还没配置中转</string>
     <string name="webctrl_stop">停止</string>
     <string name="autoinput_entry_summary">进入指定应用时自动填入内容</string>
     <string name="autoinput_saved">已保存</string>
