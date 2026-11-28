@@ -32,8 +32,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.PlayArrow
@@ -102,7 +100,6 @@ import me.weishu.kernelsu.ui.component.settings.SettingsSwitchWidget
 import me.weishu.kernelsu.ui.navigation3.LocalNavigator
 import me.weishu.kernelsu.ui.theme.blurEffect
 import me.weishu.kernelsu.ui.theme.blurSource
-import me.weishu.kernelsu.webctrl.WebCtrlService
 import me.weishu.kernelsu.ui.util.AppInfo
 import me.weishu.kernelsu.ui.util.adaptiveScaffoldWindowInsets
 import me.weishu.kernelsu.ui.util.showReplacingSnackbar
@@ -455,11 +452,6 @@ fun AutoInputScreen() {
     // keeper 补拉的节流时间戳（毫秒）
     var lastKeeperFix by remember { mutableStateOf(0L) }
 
-    // 局域网网页控制台是否开着（服务本身在 WebCtrlService 里）
-    var webOn by remember { mutableStateOf(WebCtrlService.running) }
-    // 外网中转是否已配置好（Worker 地址 + 口令）
-    var relayOn by remember { mutableStateOf(WebCtrlService.relayConfigured(context)) }
-
     val msgSaved = stringResource(R.string.autoinput_saved)
     val msgStarted = stringResource(R.string.autoinput_started)
     val msgStopped = stringResource(R.string.autoinput_stopped)
@@ -470,7 +462,6 @@ fun AutoInputScreen() {
     val msgScriptNoPath = stringResource(R.string.autoinput_script_no_path)
     val msgScriptNotFound = stringResource(R.string.autoinput_script_not_found)
     val msgNoRoot = stringResource(R.string.autoinput_need_root_toast)
-    val msgWebCopied = stringResource(R.string.webctrl_copied)
 
     suspend fun refresh(readConfig: Boolean = true): AutoInputStatus {
         // 状态探测走独立 shell：这条路径每几秒一次，绝不能和写配置 / 重启守护
@@ -690,70 +681,6 @@ fun AutoInputScreen() {
                     running = status.installed && status.enabled && !status.breaker && status.daemonRunning,
                     enabled = loaded && !busy && status.hasRoot,
                     onCheckedChange = toggle,
-                )
-            }
-
-            // 电脑网页控制：同一个 WiFi 下，电脑浏览器点一下按钮，手机就跑一遍当前配置的脚本
-            item {
-                SettingsJumpPageWidget(
-                    icon = Icons.Filled.Computer,
-                    title = stringResource(R.string.webctrl_title),
-                    description = if (webOn) {
-                        stringResource(R.string.webctrl_on_summary)
-                    } else {
-                        stringResource(R.string.webctrl_off_summary)
-                    },
-                    enabled = loaded,
-                    onClick = {
-                        if (!WebCtrlService.running) WebCtrlService.start(context)
-                        webOn = true
-                        scope.launch {
-                            // 等端口真正绑上，再取地址弹给用户
-                            delay(400)
-                            showWebCtrlDialog(
-                                context = context,
-                                url = WebCtrlService.url(context),
-                                onStop = {
-                                    WebCtrlService.stop(context)
-                                    webOn = false
-                                },
-                                onCopied = {
-                                    scope.launch { snackBarHost.showReplacingSnackbar(msgWebCopied) }
-                                },
-                            )
-                        }
-                    },
-                )
-            }
-
-            // 外网中转：电脑不在同一个网络时，手机主动连 Worker 取任务，不开放任何端口
-            item {
-                SettingsJumpPageWidget(
-                    icon = Icons.Filled.Cloud,
-                    title = stringResource(R.string.webctrl_relay_title),
-                    description = if (relayOn) {
-                        stringResource(R.string.webctrl_relay_on)
-                    } else {
-                        stringResource(R.string.webctrl_relay_off)
-                    },
-                    enabled = loaded,
-                    onClick = {
-                        showRelayDialog(
-                            context = context,
-                            base = WebCtrlService.relayBase(context),
-                            key = WebCtrlService.relayKey(context),
-                            onSave = { b, k ->
-                                WebCtrlService.setRelay(context, b, k)
-                                WebCtrlService.start(context)
-                                webOn = true
-                                relayOn = true
-                            },
-                            onClear = {
-                                WebCtrlService.clearRelay(context)
-                                relayOn = false
-                            },
-                        )
-                    },
                 )
             }
 
@@ -1727,124 +1654,3 @@ private fun TextDialog(
     )
 }
 
-/**
- * 网页控制台的地址弹框。
- *
- * 这里用系统 AlertDialog 而不是 Compose 的：它自带长按选择文本，
- * 用户想手动挑地址里的字符也方便，代码量还少。
- */
-private fun showWebCtrlDialog(
-    context: Context,
-    url: String,
-    onStop: () -> Unit,
-    onCopied: () -> Unit,
-) {
-    android.app.AlertDialog.Builder(context)
-        .setTitle(context.getString(R.string.webctrl_addr_title))
-        .setMessage(url)
-        .setPositiveButton(context.getString(R.string.webctrl_copy)) { _, _ ->
-            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-            cm.setPrimaryClip(android.content.ClipData.newPlainText("chen_webctrl_url", url))
-            onCopied()
-        }
-        .setNeutralButton(context.getString(R.string.webctrl_stop)) { _, _ -> onStop() }
-        .setNegativeButton(android.R.string.cancel, null)
-        .show()
-}
-
-/**
- * 外网中转的设置框：两个输入框（Worker 地址 + 口令）。
- *
- * 用系统 AlertDialog + EditText 而不是 Compose 的：这里只是两条配置，
- * 走系统控件不用维护一堆 remember 状态，键盘弹出/落下的行为也更稳。
- */
-private fun showRelayDialog(
-    context: Context,
-    base: String,
-    key: String,
-    onSave: (String, String) -> Unit,
-    onClear: () -> Unit,
-) {
-    val pad = (16 * context.resources.displayMetrics.density).toInt()
-    val box = android.widget.LinearLayout(context).apply {
-        orientation = android.widget.LinearLayout.VERTICAL
-        setPadding(pad, pad / 2, pad, 0)
-    }
-    val etBase = android.widget.EditText(context).apply {
-        hint = context.getString(R.string.webctrl_relay_base_hint)
-        setText(base)
-        setSingleLine()
-        textSize = 15f
-    }
-    val etKey = android.widget.EditText(context).apply {
-        hint = context.getString(R.string.webctrl_relay_key_hint)
-        setText(key)
-        setSingleLine()
-        textSize = 15f
-    }
-    val tip = android.widget.TextView(context).apply {
-        textSize = 12f
-        alpha = 0.65f
-        setPadding(0, pad / 3, 0, 0)
-        text = when {
-            base.isBlank() || key.isBlank() -> context.getString(R.string.webctrl_relay_off)
-            WebCtrlService.relayOnline -> context.getString(R.string.webctrl_relay_ok)
-            else -> context.getString(R.string.webctrl_relay_wait)
-        }
-    }
-    box.addView(etBase)
-    box.addView(etKey)
-    box.addView(tip)
-
-    val dlg = android.app.AlertDialog.Builder(context)
-        .setTitle(context.getString(R.string.webctrl_relay_dialog))
-        .setView(box)
-        .setPositiveButton(context.getString(R.string.webctrl_relay_save)) { _, _ ->
-            val b = etBase.text.toString().trim().trimEnd('/')
-            val k = etKey.text.toString().trim()
-            if (b.isBlank() || k.isBlank()) {
-                android.widget.Toast.makeText(
-                    context,
-                    context.getString(R.string.webctrl_relay_need),
-                    android.widget.Toast.LENGTH_SHORT,
-                ).show()
-                return@setPositiveButton
-            }
-            onSave(b, k)
-            android.widget.Toast.makeText(
-                context,
-                context.getString(R.string.webctrl_relay_saved),
-                android.widget.Toast.LENGTH_SHORT,
-            ).show()
-            // 存完立刻把电脑该开的地址怼到眼前，省得再翻一层
-            showUrlDialog(context, "$b/wc?k=$k")
-        }
-        .setNegativeButton(android.R.string.cancel, null)
-        .create()
-
-    if (base.isNotBlank() && key.isNotBlank()) {
-        dlg.setButton(
-            android.content.DialogInterface.BUTTON_NEUTRAL,
-            context.getString(R.string.webctrl_relay_clear),
-        ) { _, _ -> onClear() }
-    }
-    dlg.show()
-}
-
-/** 把地址显示出来，点「复制」进剪贴板。 */
-private fun showUrlDialog(context: Context, url: String) {
-    android.app.AlertDialog.Builder(context)
-        .setTitle(context.getString(R.string.webctrl_addr_title))
-        .setMessage(url)
-        .setPositiveButton(context.getString(R.string.webctrl_copy)) { _, _ ->
-            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-            cm.setPrimaryClip(android.content.ClipData.newPlainText("chen_relay_url", url))
-            android.widget.Toast.makeText(
-                context,
-                context.getString(R.string.webctrl_copied),
-                android.widget.Toast.LENGTH_SHORT,
-            ).show()
-        }
-        .setNegativeButton(android.R.string.cancel, null)
-        .show()
-}
