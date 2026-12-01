@@ -686,6 +686,13 @@ private fun ClassicInfoCard(
         else -> stringResource(R.string.selinux_status_unknown)
     }
     val context = LocalContext.current
+    val seccompDisplay = when (systemInfo.seccompStatus) {
+        -1 -> stringResource(R.string.seccomp_status_not_supported)
+        0 -> stringResource(R.string.seccomp_status_disabled)
+        1 -> stringResource(R.string.seccomp_status_strict)
+        2 -> stringResource(R.string.seccomp_status_filter)
+        else -> stringResource(R.string.seccomp_status_unknown)
+    }
     TonalCard(modifier = modifier) {
         Column(
             modifier = Modifier
@@ -703,6 +710,7 @@ private fun ClassicInfoCard(
                 content = stringResource(R.string.home_qq_group_summary),
                 onClick = { openQqGroup(context) },
             )
+            ClassicInfoCardItem(stringResource(R.string.home_seccomp_status), seccompDisplay)
         }
     }
 }
