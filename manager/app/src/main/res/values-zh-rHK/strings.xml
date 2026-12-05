@@ -302,4 +302,6 @@
     <string name="module_shortcut_scheme_copied">已複製 URL scheme</string>
     <string name="settings_navigation_badge">底部欄標記</string>
     <string name="settings_navigation_badge_summary">在底部欄顯示已授權 App 及已啟用模組數量</string>
+    <string name="autoinput_show_system">顯示系統應用程式（%1$d）</string>
+    <string name="autoinput_system_tag">系統</string>
 </resources>

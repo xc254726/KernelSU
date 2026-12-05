@@ -255,6 +255,9 @@ private fun loadPmApps(context: Context): List<PmApp> {
         ).mapNotNull { it.activityInfo?.packageName }.toSet()
     }.getOrDefault(emptySet())
 
+    // 这里不做任何过滤：包可见性（QUERY_ALL_PACKAGES）一旦在某些 ROM 上被收紧，
+    // 过滤会把「本来能拿到、只是被判定成系统应用」的日常 app 一起吞掉，
+    // 表现就是列表里只剩寥寥几个。全部交给选择器里的「显示系统应用」开关决定。
     return pm.getInstalledPackages(0)
         .mapNotNull { info ->
             val ai = info.applicationInfo ?: return@mapNotNull null
@@ -266,10 +269,12 @@ private fun loadPmApps(context: Context): List<PmApp> {
                 launcher = info.packageName in launcherPkgs,
             )
         }
-        .filter { it.pkg != "android" }
-        // 桌面应用 + 用户自己装的应用；纯系统组件不列（基本不会去监听它们）
-        .filter { it.launcher || !it.system }
-        .sortedWith(compareByDescending<PmApp> { it.launcher }.thenBy { it.label.lowercase() })
+        .filter { it.pkg != "android" && it.pkg != context.packageName }
+        .sortedWith(
+            compareByDescending<PmApp> { it.launcher }
+                .thenBy { it.system }
+                .thenBy { it.label.lowercase() },
+        )
 }
 
 private fun runRoot(ksuCli: KsuCliRepository, script: String): String {
@@ -1024,7 +1029,7 @@ fun AutoInputScreen() {
 
     if (showAppPicker) {
         AppMultiPickerDialog(
-            apps = pmApps.filter { !it.system },
+            apps = pmApps,
             selected = config.pkgs.toSet(),
             onDismiss = { showAppPicker = false },
             onConfirm = { picked ->
@@ -1317,12 +1322,19 @@ private fun AppMultiPickerDialog(
 ) {
     var query by remember { mutableStateOf("") }
     var picked by remember { mutableStateOf(selected) }
-    val filtered = remember(apps, query) {
+    // 默认只列「有桌面图标的 + 用户自己装的」；ROM 把常用 app 判成系统应用时，
+    // 打开这个开关就能看到全部包，不会出现「怎么只有几个应用」。
+    var showSystem by remember { mutableStateOf(false) }
+    val base = remember(apps, showSystem) {
+        if (showSystem) apps else apps.filter { it.launcher || !it.system }
+    }
+    val systemCount = remember(apps) { apps.count { it.system } }
+    val filtered = remember(base, query) {
         val q = query.trim().lowercase()
         if (q.isEmpty()) {
-            apps
+            base
         } else {
-            apps.filter { it.label.lowercase().contains(q) || it.pkg.lowercase().contains(q) }
+            base.filter { it.label.lowercase().contains(q) || it.pkg.lowercase().contains(q) }
         }
     }
 
@@ -1334,10 +1346,24 @@ private fun AppMultiPickerDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    label = { Text(stringResource(R.string.autoinput_apps_search) + " (" + apps.size + ")") },
+                    label = { Text(stringResource(R.string.autoinput_apps_search) + " (" + filtered.size + ")") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showSystem = !showSystem }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = showSystem, onCheckedChange = { showSystem = it })
+                    Text(
+                        text = stringResource(R.string.autoinput_show_system, systemCount),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Spacer(Modifier.height(6.dp))
                 if (filtered.isEmpty()) {
                     Text(
@@ -1367,12 +1393,21 @@ private fun AppMultiPickerDialog(
                                 )
                                 PackageIcon(app.pkg, null, Modifier.size(32.dp))
                                 Spacer(Modifier.width(10.dp))
-                                Text(
-                                    text = app.label,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = app.label,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (app.system) {
+                                        Text(
+                                            text = stringResource(R.string.autoinput_system_tag),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

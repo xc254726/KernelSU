@@ -32,6 +32,15 @@
 
     <uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur" />
 
+    <!-- 监听页要判断「哪些包有桌面图标」，Android 11+ 的包可见性对 intent 查询同样生效，
+         只靠 QUERY_ALL_PACKAGES 在部分 ROM 上会被收窄，这里显式声明一次。 -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <application
         android:name=".KernelSUApplication"
         android:allowBackup="true"

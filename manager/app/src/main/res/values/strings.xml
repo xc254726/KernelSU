@@ -428,6 +428,8 @@
     <string name="autoinput_apps_add">Add apps</string>
     <string name="autoinput_apps_add_summary">Pick from installed apps, multiple allowed</string>
     <string name="autoinput_apps_search">Search apps</string>
+    <string name="autoinput_show_system">Show system apps (%1$d)</string>
+    <string name="autoinput_system_tag">System</string>
     <string name="autoinput_apps_no_match">No matching app</string>
     <string name="autoinput_input_group">Content</string>
     <string name="autoinput_input_title">Lines to send</string>

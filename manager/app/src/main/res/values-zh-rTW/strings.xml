@@ -185,4 +185,6 @@
     <string name="profile_flags_desc_no_new_privs">防止在此 Root Profile 的上下文中透過 KernelSU 進一步提升權限</string>
     <string name="install_force_backup">備份為原廠映像</string>
     <string name="install_force_backup_summary">請確保你選擇的 boot 映像是原廠映像</string>
+    <string name="autoinput_show_system">顯示系統應用程式（%1$d）</string>
+    <string name="autoinput_system_tag">系統</string>
 </resources>

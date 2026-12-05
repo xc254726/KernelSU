@@ -420,6 +420,8 @@
     <string name="autoinput_apps_add">添加应用</string>
     <string name="autoinput_apps_add_summary">从已安装应用中选择，可多选</string>
     <string name="autoinput_apps_search">搜索应用</string>
+    <string name="autoinput_show_system">显示系统应用（%1$d）</string>
+    <string name="autoinput_system_tag">系统</string>
     <string name="autoinput_apps_no_match">没有匹配的应用</string>
     <string name="autoinput_input_group">输入内容</string>
     <string name="autoinput_input_title">要发送的内容</string>
